@@ -1,0 +1,30 @@
+# Runtime data, SQLite DB, local staging
+data/
+*.db
+*.db-wal
+*.db-shm
+*.staged
+*.part
+
+# Python virtualenvs & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Secrets & credentials (NEVER commit)
+.env
+.env.*
+*.pem
+*.key
+*credentials*.json
+*service-account*.json
+application_default_credentials.json
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+*.log

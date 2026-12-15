@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DASH VOD Transfer — GCS Parallel Downloader &amp; Uploader</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600&family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
+</head>
+<body>
+  <!-- Google Cloud / Material 3 Top App Bar -->
+  <header class="app-bar">
+    <div class="app-bar-left">
+      <div class="brand-logo" aria-hidden="true">
+        <svg viewBox="0 0 28 28" width="28" height="28">
+          <path d="M14 3a11 11 0 0 1 9.53 5.5l-3.46 2A7 7 0 0 0 14 7V3z" fill="#ea4335"/>
+          <path d="M23.53 8.5A11 11 0 0 1 25 14a11 11 0 0 1-5.5 9.53l-2-3.46A7 7 0 0 0 21 14a7 7 0 0 0-.93-3.5l3.46-2z" fill="#fbbc04"/>
+          <path d="M19.5 23.53A11 11 0 0 1 4.47 19.5l3.46-2A7 7 0 0 0 17.5 20.07l2 3.46z" fill="#34a853"/>
+          <path d="M4.47 19.5A11 11 0 0 1 14 3v4a7 7 0 0 0-6.07 10.5l-3.46 2z" fill="#4285f4"/>
+          <circle cx="14" cy="14" r="3.2" fill="#1a73e8"/>
+        </svg>
+      </div>
+      <div class="brand-title">
+        <span class="product-name">DASH VOD Transfer</span>
+        <span class="product-sub">Parallel Downloader &amp; Verified GCS Uploader</span>
+      </div>
+    </div>
+
+    <div class="app-bar-right">
+      <div id="cpuChip" class="status-chip chip-neutral" title="Live host CPU utilization and adaptive CPU guard">
+        <span id="cpuChipDot" class="dot dot-green"></span>
+        <span id="cpuChipText">CPU: --%</span>
+      </div>
+      <div id="diskChip" class="status-chip chip-neutral" title="Local staging storage status">
+        <span class="dot dot-green"></span>
+        <span id="diskChipText">Disk: -- free</span>
+      </div>
+      <button id="authChipBtn" class="status-chip chip-neutral" type="button" title="Authentication status">
+        <span id="authChipDot" class="dot"></span>
+        <span id="authChipText">Checking auth...</span>
+      </button>
+      <button id="changePwBtn" class="btn btn-outlined btn-xs" type="button" title="Change account password">
+        Change Password
+      </button>
+      <button id="logoutBtn" class="btn btn-outlined btn-xs" type="button" title="Sign out">
+        <span id="currentUserLabel">admin</span> &bull; Sign out
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Top KPI Metrics Strip -->
+    <section class="kpi-grid" aria-label="Live Transfer Telemetry">
+      <div class="kpi-card">
+        <div class="kpi-label">Input Manifests</div>
+        <div class="kpi-value" id="kpiManifests">0</div>
+        <div class="kpi-sub" id="kpiManifestsSub">0 total files discovered</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Download Speed</div>
+        <div class="kpi-value text-blue" id="kpiDownloadSpeed">0.0 MB/s</div>
+        <div class="kpi-sub" id="kpiDownloadTotal">0 B downloaded</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Upload Speed</div>
+        <div class="kpi-value text-green" id="kpiUploadSpeed">0.0 MB/s</div>
+        <div class="kpi-sub" id="kpiUploadTotal">0 B uploaded &amp; verified</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Task Completion</div>
+        <div class="kpi-value" id="kpiCompletion">0%</div>
+        <div class="kpi-sub" id="kpiCompletionSub">0 / 0 files verified</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Failed Tasks</div>
+        <div class="kpi-value" id="kpiFailed">0</div>
+        <div class="kpi-sub" id="kpiStagedSub">0 files in local staging</div>
+      </div>
+    </section>
+
+    <div class="workspace-grid">
+      <!-- Left Column: Auth + GCS Settings + New Job Input -->
+      <div class="left-col">
+        <!-- Auth & GCS Destination Card -->
+        <section class="card" id="authSection">
+          <div class="card-header">
+            <div>
+              <h2>GCP Authentication &amp; Destination</h2>
+              <p class="card-subtitle">Choose how to authenticate with Google Cloud Storage</p>
+            </div>
+          </div>
+
+          <div class="auth-mode-group" role="radiogroup" aria-label="Authentication mode">
+            <label class="auth-option" id="optVmSa">
+              <input type="radio" name="authMode" value="vm_service_account" checked />
+              <div class="auth-option-body">
+                <div class="auth-option-title">
+                  <span>GCP VM Service Account</span>
+                  <span class="badge badge-blue">Default &bull; Best for long jobs</span>
+                </div>
+                <div class="auth-option-desc" id="vmSaDetail">Checking Compute Engine metadata server...</div>
+              </div>
+            </label>
+
+            <label class="auth-option" id="optGcloud">
+              <input type="radio" name="authMode" value="gcloud_adc" />
+              <div class="auth-option-body">
+                <div class="auth-option-title">
+                  <span>gcloud Auth (ADC)</span>
+                  <div class="auth-option-actions">
+                    <span id="gcloudAuthBadge" class="badge badge-neutral">Checking...</span>
+                    <button type="button" id="openGcloudModalBtn" class="btn btn-tonal btn-xs">Authenticate</button>
+                  </div>
+                </div>
+                <div class="auth-option-desc" id="gcloudDetail">Checking gcloud credentials...</div>
+              </div>
+            </label>
+          </div>
+
+          <div class="form-row two-col">
+            <div class="field">
+              <label for="bucketInput">Destination GCS Bucket</label>
+              <div class="input-prefix-wrap">
+                <span class="input-prefix">gs://</span>
+                <input id="bucketInput" type="text" placeholder="my-vod-archive-bucket" autocomplete="off" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="prefixInput">Optional Path Prefix</label>
+              <input id="prefixInput" type="text" placeholder="dash-vod/2026" autocomplete="off" />
+            </div>
+          </div>
+
+          <div class="action-row">
+            <button type="button" id="testBucketBtn" class="btn btn-outlined">Test Bucket Access</button>
+            <button type="button" id="saveSettingsBtn" class="btn btn-text">Save Defaults</button>
+            <span id="bucketTestResult" class="inline-feedback"></span>
+          </div>
+
+          <details class="advanced-panel" open>
+            <summary>Aggressiveness, Multi-Process Streams &amp; CPU Guard</summary>
+            <div class="preset-row" id="aggressivenessPresets" role="group" aria-label="Transfer aggressiveness presets">
+              <button type="button" class="preset-btn" data-preset="eco">Eco<small>1 proc &bull; 24/24</small></button>
+              <button type="button" class="preset-btn" data-preset="balanced">Balanced<small>2 procs &bull; 64/64</small></button>
+              <button type="button" class="preset-btn active" data-preset="aggressive">Aggressive<small>4 procs &bull; 128/128</small></button>
+              <button type="button" class="preset-btn" data-preset="turbo">Turbo<small>8 procs &bull; 256/256</small></button>
+            </div>
+            <div class="advanced-grid four-col">
+              <div class="field">
+                <label for="workerProcsInput">Processes</label>
+                <input id="workerProcsInput" type="number" min="1" max="16" value="4" />
+              </div>
+              <div class="field">
+                <label for="dlWorkersInput">DL Streams</label>
+                <input id="dlWorkersInput" type="number" min="1" max="512" value="128" />
+              </div>
+              <div class="field">
+                <label for="ulWorkersInput">UL Streams</label>
+                <input id="ulWorkersInput" type="number" min="1" max="512" value="128" />
+              </div>
+              <div class="field">
+                <label for="retriesInput">Max Retries</label>
+                <input id="retriesInput" type="number" min="1" max="20" value="5" />
+              </div>
+            </div>
+            <div class="cpu-guard-row">
+              <div class="cpu-guard-header">
+                <label for="cpuLimitRange">Auto-Throttle CPU Guard (applies live)</label>
+                <strong id="cpuLimitLabel">85%</strong>
+              </div>
+              <input id="cpuLimitRange" type="range" min="30" max="100" step="5" value="85" />
+              <div class="cpu-guard-hint">Backs off workers automatically if host CPU exceeds this threshold (100% = unlimited).</div>
+            </div>
+            <div class="checkbox-row">
+              <label class="checkbox-label">
+                <input id="skipExistingInput" type="checkbox" checked />
+                <span>Skip files already present in GCS</span>
+              </label>
+              <label class="checkbox-label">
+                <input id="verifySslInput" type="checkbox" />
+                <span>Strict SSL verification (uncheck for self-signed CDN certs)</span>
+              </label>
+            </div>
+          </details>
+        </section>
+
+        <!-- New Transfer Job Card -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>New DASH VOD Transfer Job</h2>
+              <p class="card-subtitle">Parses MPD manifests via dash-extract, downloads chunks in parallel, verifies CRC32C in GCS, and deletes local files immediately.</p>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="jobNameInput">Job Name (optional)</label>
+            <input id="jobNameInput" type="text" placeholder="e.g. APAC VOD Catalog Batch #1" />
+          </div>
+
+          <div class="tabs" role="tablist">
+            <button type="button" class="tab-btn active" data-tab="pasteTab" role="tab">Paste MPD URLs</button>
+            <button type="button" class="tab-btn" data-tab="fileTab" role="tab">Upload URL File</button>
+          </div>
+
+          <div id="pasteTab" class="tab-panel active">
+            <div class="field">
+              <textarea id="urlsTextarea" rows="7" placeholder="https://cdn.example.com/vod/movie1/manifest.mpd&#10;https://cdn.example.com/vod/movie2/manifest.mpd"></textarea>
+              <div class="field-hint">
+                <span>One MPD manifest URL per line. Comments starting with <code>#</code> are ignored.</span>
+                <strong id="urlCountBadge">0 URLs detected</strong>
+              </div>
+            </div>
+          </div>
+
+          <div id="fileTab" class="tab-panel">
+            <div id="dropZone" class="drop-zone">
+              <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="#1a73e8" stroke-width="1.8">
+                <path d="M12 16V4m0 0-4 4m4-4 4 4"/>
+                <path d="M20 16v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2"/>
+              </svg>
+              <div class="drop-zone-title">Drop your <code>input.txt</code> or <code>.csv</code> file here</div>
+              <div class="drop-zone-sub">or click to browse from your computer</div>
+              <input id="fileInput" type="file" accept=".txt,.csv,.list" hidden />
+              <div id="selectedFileBadge" class="selected-file hidden"></div>
+            </div>
+          </div>
+
+          <div class="bypass-box">
+            <label class="checkbox-label">
+              <input id="bypassParsingInput" type="checkbox" />
+              <span><strong>Bypass MPD parsing</strong> — input already contains pre-parsed manifest &amp; chunk URLs (e.g. <code>.m4s</code>, <code>.mp4</code>, <code>all_dash_urls.txt</code>)</span>
+            </label>
+            <div id="bypassHint" class="bypass-hint hidden"></div>
+          </div>
+
+          <div id="submitError" class="alert alert-error hidden"></div>
+
+          <div class="submit-row">
+            <button type="button" id="startJobBtn" class="btn btn-primary btn-lg">
+              <span>Start Parallel Transfer</span>
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right Column: Persistent Jobs & Live Inspector -->
+      <div class="right-col">
+        <!-- Jobs History Card -->
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2>All Transfer Jobs</h2>
+              <p class="card-subtitle">Persisted in SQLite — pause, resume, stop, edit &amp; re-run, clone, or delete any job</p>
+            </div>
+            <span class="badge badge-neutral" id="jobCountBadge">0 jobs</span>
+          </div>
+          <div class="jobs-toolbar">
+            <div class="filter-pills" id="jobFilterPills">
+              <button type="button" class="pill active" data-jstatus="all">All</button>
+              <button type="button" class="pill" data-jstatus="running">Running</button>
+              <button type="button" class="pill" data-jstatus="paused">Paused</button>
+              <button type="button" class="pill" data-jstatus="completed">Completed</button>
+              <button type="button" class="pill" data-jstatus="cancelled">Stopped</button>
+              <button type="button" class="pill pill-red" data-jstatus="failed">Failed</button>
+            </div>
+            <input id="jobSearchInput" type="search" placeholder="Filter jobs by name, bucket, prefix..." />
+          </div>
+          <div id="jobsList" class="jobs-list">
+            <div class="empty-state">No transfer jobs yet. Paste or upload DASH MPD URLs on the left to start.</div>
+          </div>
+        </section>
+
+        <!-- Selected Job Detail Card -->
+        <section class="card" id="jobDetailCard">
+          <div class="card-header">
+            <div>
+              <h2 id="detailJobTitle">Job Inspector</h2>
+              <p class="card-subtitle" id="detailJobMeta">Select a job above to inspect live throughput, manifests, and per-file verification.</p>
+            </div>
+            <div class="detail-actions" id="detailActions"></div>
+          </div>
+
+          <div id="detailEmpty" class="empty-state">Select a transfer job to view real-time metrics and task status.</div>
+
+          <div id="detailContent" class="hidden">
+            <!-- Progress Overview -->
+            <div class="progress-block">
+              <div class="progress-stats-row">
+                <span id="detailProgressText">0 / 0 files verified</span>
+                <span id="detailSpeedText">DL 0.0 MB/s &bull; UL 0.0 MB/s</span>
+              </div>
+              <div class="progress-track">
+                <div id="barVerified" class="progress-fill fill-green" style="width:0%"></div>
+                <div id="barDownloaded" class="progress-fill fill-blue" style="width:0%"></div>
+                <div id="barFailed" class="progress-fill fill-red" style="width:0%"></div>
+              </div>
+              <div class="progress-legend">
+                <span><i class="swatch swatch-green"></i>Verified / Skipped (<b id="cntVerified">0</b>)</span>
+                <span><i class="swatch swatch-blue"></i>In Staging / Uploading (<b id="cntStaged">0</b>)</span>
+                <span><i class="swatch swatch-red"></i>Failed (<b id="cntFailed">0</b>)</span>
+                <span><i class="swatch swatch-grey"></i>Pending (<b id="cntPending">0</b>)</span>
+              </div>
+            </div>
+
+            <!-- Live Throughput Chart -->
+            <div class="chart-wrap">
+              <div class="chart-header">
+                <span>Throughput History (MB/s)</span>
+                <div class="chart-legend">
+                  <span><i class="swatch swatch-blue"></i>Download</span>
+                  <span><i class="swatch swatch-green"></i>Upload (GCS)</span>
+                </div>
+              </div>
+              <canvas id="speedChart" height="130"></canvas>
+            </div>
+
+            <!-- Sub-tabs: Manifests vs File Tasks -->
+            <div class="tabs sub-tabs">
+              <button type="button" class="sub-tab-btn active" data-subtab="manifestsPane">Manifests (<span id="tabManifestCount">0</span>)</button>
+              <button type="button" class="sub-tab-btn" data-subtab="tasksPane">File Tasks (<span id="tabTaskCount">0</span>)</button>
+            </div>
+
+            <div id="manifestsPane" class="sub-pane active">
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>MPD Manifest URL</th>
+                      <th>Status</th>
+                      <th>Files</th>
+                      <th>Details</th>
+                    </tr>
+                  </thead>
+                  <tbody id="manifestsTbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div id="tasksPane" class="sub-pane">
+              <div class="task-toolbar">
+                <div class="filter-pills" id="taskFilterPills">
+                  <button type="button" class="pill active" data-status="all">All</button>
+                  <button type="button" class="pill" data-status="verified">Verified</button>
+                  <button type="button" class="pill" data-status="uploading">Uploading</button>
+                  <button type="button" class="pill" data-status="downloading">Downloading</button>
+                  <button type="button" class="pill" data-status="pending">Pending</button>
+                  <button type="button" class="pill" data-status="skipped">Skipped</button>
+                  <button type="button" class="pill pill-red" data-status="failed">Failed</button>
+                </div>
+                <input id="taskSearchInput" type="search" placeholder="Search URL, GCS path, or error..." />
+              </div>
+
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Status</th>
+                      <th>GCS Object Path</th>
+                      <th>Size</th>
+                      <th>CRC32C</th>
+                      <th>Attempts</th>
+                      <th>Error</th>
+                    </tr>
+                  </thead>
+                  <tbody id="tasksTbody"></tbody>
+                </table>
+              </div>
+              <div class="pagination-row">
+                <span id="tasksPageInfo">Showing 0–0 of 0</span>
+                <div>
+                  <button type="button" id="tasksPrevBtn" class="btn btn-outlined btn-xs">Previous</button>
+                  <button type="button" id="tasksNextBtn" class="btn btn-outlined btn-xs">Next</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <!-- gcloud Interactive Auth Modal -->
+  <div id="gcloudModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="gcloudModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="gcloudModalTitle">Authenticate with gcloud (ADC)</h3>
+        <button type="button" id="closeGcloudModalBtn" class="icon-btn" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">
+          Click <strong>Generate Sign-In Link</strong> to run <code>gcloud auth application-default login --no-launch-browser</code>.
+          Open the Google sign-in link in your browser, approve access, and paste the verification code below.
+        </p>
+
+        <div class="modal-actions-top">
+          <button type="button" id="startGcloudFlowBtn" class="btn btn-primary">Generate Sign-In Link</button>
+          <button type="button" id="cancelGcloudFlowBtn" class="btn btn-text">Cancel Flow</button>
+        </div>
+
+        <div id="gcloudSuccessBox" class="alert alert-success hidden">
+          <div class="success-banner-row">
+            <div>
+              <strong>Authenticated with gcloud ADC</strong>
+              <div id="gcloudSuccessDetail" class="success-banner-sub"></div>
+            </div>
+            <button type="button" id="gcloudContinueBtn" class="btn btn-primary">Done &amp; Continue</button>
+          </div>
+        </div>
+
+        <div id="gcloudUrlBox" class="auth-url-box hidden">
+          <div class="auth-url-label">1. Open or copy this Google sign-in link:</div>
+          <div class="url-copy-row">
+            <input id="gcloudUrlInput" type="text" readonly class="mono-input" />
+            <button type="button" id="copyGcloudUrlBtn" class="btn btn-outlined btn-xs">Copy URL</button>
+            <a id="gcloudAuthLink" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-tonal btn-xs">Open Sign-In &nearr;</a>
+          </div>
+        </div>
+
+        <div id="gcloudCodeBox" class="field hidden">
+          <label for="gcloudCodeInput">2. Paste the authorization code from Google:</label>
+          <div class="code-submit-row">
+            <input id="gcloudCodeInput" type="text" placeholder="4/0A..." autocomplete="off" />
+            <button type="button" id="submitGcloudCodeBtn" class="btn btn-primary">Verify Code</button>
+          </div>
+        </div>
+
+        <div id="gcloudStatusMsg" class="inline-feedback"></div>
+        <pre id="gcloudLogPre" class="terminal-log hidden"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit / Clone / Re-run Job Modal -->
+  <div id="jobEditModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="jobEditModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="jobEditModalTitle">Edit / Clone Job</h3>
+        <button type="button" id="closeJobEditModalBtn" class="icon-btn" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc" id="jobEditModalDesc">Update destination, concurrency, or auth settings, then clone as a new job, save &amp; resume, or re-run from scratch.</p>
+
+        <div class="field">
+          <label for="editJobName">Job Name</label>
+          <input id="editJobName" type="text" />
+        </div>
+
+        <div class="form-row two-col">
+          <div class="field">
+            <label for="editJobBucket">Destination GCS Bucket</label>
+            <div class="input-prefix-wrap">
+              <span class="input-prefix">gs://</span>
+              <input id="editJobBucket" type="text" />
+            </div>
+          </div>
+          <div class="field">
+            <label for="editJobPrefix">GCS Path Prefix</label>
+            <input id="editJobPrefix" type="text" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="editJobAuthMode">Authentication Mode</label>
+          <select id="editJobAuthMode" class="select-input">
+            <option value="vm_service_account">GCP VM Service Account (Default)</option>
+            <option value="gcloud_adc">gcloud Auth (ADC)</option>
+          </select>
+        </div>
+
+        <div class="advanced-grid four-col">
+          <div class="field">
+            <label for="editJobProcs">Processes</label>
+            <input id="editJobProcs" type="number" min="1" max="16" value="4" />
+          </div>
+          <div class="field">
+            <label for="editJobDl">DL Streams</label>
+            <input id="editJobDl" type="number" min="1" max="512" value="128" />
+          </div>
+          <div class="field">
+            <label for="editJobUl">UL Streams</label>
+            <input id="editJobUl" type="number" min="1" max="512" value="128" />
+          </div>
+          <div class="field">
+            <label for="editJobCpu">CPU Cap %</label>
+            <input id="editJobCpu" type="number" min="20" max="100" value="85" />
+          </div>
+        </div>
+
+        <div class="form-row two-col">
+          <div class="field">
+            <label for="editJobRetries">Max Retries</label>
+            <input id="editJobRetries" type="number" min="1" max="20" value="5" />
+          </div>
+          <div class="field" style="justify-content:center;">
+            <label class="checkbox-label">
+              <input id="editJobSkipExisting" type="checkbox" checked />
+              <span>Skip existing GCS files</span>
+            </label>
+            <label class="checkbox-label">
+              <input id="editJobVerifySsl" type="checkbox" />
+              <span>Strict SSL verification</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="jobEditError" class="alert alert-error hidden"></div>
+
+        <div class="modal-footer-actions">
+          <button type="button" id="confirmCloneJobBtn" class="btn btn-primary">Clone &amp; Start</button>
+          <button type="button" id="confirmSaveResumeBtn" class="btn btn-tonal">Save &amp; Resume</button>
+          <button type="button" id="confirmRerunFreshBtn" class="btn btn-outlined">Save &amp; Re-run Fresh</button>
+          <button type="button" id="cancelJobEditBtn" class="btn btn-text">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Change Password Modal -->
+  <div id="changePwModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="changePwModalTitle">
+    <div class="modal-card" style="max-width:440px;">
+      <div class="modal-header">
+        <h3 id="changePwModalTitle">Change Password</h3>
+        <button type="button" id="closeChangePwModalBtn" class="icon-btn" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="changePwForm">
+          <div class="field">
+            <label for="curPwInput">Current Password</label>
+            <input id="curPwInput" type="password" autocomplete="current-password" required />
+          </div>
+          <div class="field">
+            <label for="newPwInput">New Password (min 6 characters)</label>
+            <input id="newPwInput" type="password" autocomplete="new-password" minlength="6" required />
+          </div>
+          <div class="field">
+            <label for="confirmPwInput">Confirm New Password</label>
+            <input id="confirmPwInput" type="password" autocomplete="new-password" minlength="6" required />
+          </div>
+
+          <div id="changePwError" class="alert alert-error hidden"></div>
+          <div id="changePwSuccess" class="alert alert-success hidden"></div>
+
+          <div class="modal-footer-actions">
+            <button type="submit" id="submitChangePwBtn" class="btn btn-primary">Update Password</button>
+            <button type="button" id="cancelChangePwBtn" class="btn btn-text">Close</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=9"></script>
+</body>
+</html>
